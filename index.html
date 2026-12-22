@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>always gravitating to you</title>
+<link href="https://fonts.googleapis.com/css2?family=Great+Vibes&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#01040c}
+canvas{display:block;width:100%;height:100%;touch-action:manipulation}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Two planets with your names orbit, collide and become a heart. Tap to replay."></canvas>
+<script>
+// CHANGE THE NAMES HERE
+const HIS = "Hrk";
+const HERS = "Jan";
+
+const c = document.getElementById('c'), x = c.getContext('2d');
+const PINK = '255,95,200', CYAN = '80,220,255', MONO = 'ui-monospace,Menlo,Consolas,monospace';
+const SCRIPT = "'Great Vibes', 'Snell Roundhand', 'Dancing Script', cursive";
+let W, H, S, heart = [], word = [], t0 = performance.now();
+const rnd = (a = 1, b = 0) => b + Math.random() * (a - b);
+const clamp = v => Math.max(0, Math.min(1, v));
+const ease = v => (v = clamp(v), v * v * (3 - 2 * v));
+const mix = (a, b, k) => a + (b - a) * k;
+
+function sprite(rgb) {
+  const s = document.createElement('canvas'), g = s.getContext('2d');
+  s.width = s.height = 16;
+  const r = g.createRadialGradient(8, 8, 0, 8, 8, 8);
+  r.addColorStop(0, '#fff'); r.addColorStop(.25, `rgba(${rgb},1)`); r.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = r; g.fillRect(0, 0, 16, 16);
+  return s;
+}
+const SP = [sprite(PINK), sprite('170,130,255'), sprite(CYAN)];
+const dot = (s, px, py, r, a) => { x.globalAlpha = a; x.drawImage(s, px - r, py - r, r * 2, r * 2); };
+const stars = Array.from({length: 220}, () => [rnd(), rnd(), rnd(6)]);
+const ring = Array.from({length: 1100}, () => [rnd(2.15, 1.35), rnd(6.283)]);
+
+function setup() {
+  const d = Math.min(devicePixelRatio || 1, 2);
+  W = c.clientWidth; H = c.clientHeight; S = Math.min(W, H * .6);
+  c.width = W * d; c.height = H * d; x.setTransform(d, 0, 0, d, 0, 0);
+  heart = Array.from({length: 3200}, (_, i) => {
+    const who = i < 1700 ? 0 : 1, ringed = i >= 1000 && i < 1700;
+    // a random point on a real 3D heart surface, plus which way it faces
+    const F = (X, Y, Z) => (X*X + 2.25*Y*Y + Z*Z - 1) ** 3 - X*X*Z**3 - .1125*Y*Y*Z**3;
+    const cz = rnd(1, -1), an = rnd(6.283), sr = Math.sqrt(1 - cz * cz);
+    const dx = sr * Math.cos(an), dy = sr * Math.sin(an);
+    let lo = 0, hi = 1.8;
+    for (let n = 0; n < 18; n++) { const m = (lo + hi) / 2; F(dx*m, dy*m, cz*m) < 0 ? lo = m : hi = m; }
+    const X = dx * lo, Y = dy * lo, Z = cz * lo, e = .001;
+    const gx = F(X+e, Y, Z) - F(X-e, Y, Z), gy = F(X, Y+e, Z) - F(X, Y-e, Z), gz = F(X, Y, Z+e) - F(X, Y, Z-e);
+    const gl = Math.hypot(gx, gy, gz) || 1, side = X * 16 + rnd(9, -9);
+    return {who, ringed, th: Math.acos(rnd(1, -1)), ph: rnd(6.283), rr: rnd(2.15, 1.35),
+      hx: X * .34, hy: -(Z - .12) * .34, hz: Y * .42, nx: gx / gl, ny: -gz / gl, nz: gy / gl,
+      col: side < -5 ? 0 : side > 5 ? 2 : 1, p: rnd(6.283), big: Math.random() < .012,
+      va: rnd(6.283), vr: Math.pow(rnd(), .7), w: rnd(.5), b: null};
+  });
+  const o = document.createElement('canvas'), g = o.getContext('2d');
+  o.width = W; o.height = 160;
+  g.font = `${S * .3}px ${SCRIPT}`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = '#fff'; g.fillText('you', W / 2, 80);
+  const px = g.getImageData(0, 0, o.width, o.height).data;
+  word = [];
+  for (let j = 0; j < o.height; j += 2) for (let i = 0; i < o.width; i += 2)
+    if (px[(j * o.width + i) * 4 + 3] > 128) word.push({x: i, y: j - 80, sx: rnd(W), sy: rnd(H), w: rnd(.6)});
+}
+
+const HIT = 6.6; // moment of collision, in seconds
+
+// the two worlds: spiral inwards, turning faster and faster
+function orbit(t) {
+  const u = clamp(t / HIT), a = 2.6 + 1.2 * t + .0059 * t ** 4;
+  const R = S * (.34 * (1 - u ** 2.2) + .015);
+  const dx = Math.cos(a) * R, dy = Math.sin(a) * R * .5, cy = H * .4;
+  return [0, 1].map(i => {
+    const sign = i ? -1 : 1, depth = 1 + sign * Math.sin(a) * .14;
+    return {x: W / 2 + sign * dx, y: cy + sign * dy, r: S * (i ? .068 : .075) * depth};
+  });
+}
+
+// where one particle sits on its planet or ring
+function home(q, o, t) {
+  if (q.ringed) {
+    const an = q.ph + t * 1.6 / q.rr, u = Math.cos(an) * q.rr * o.r, v = Math.sin(an) * q.rr * o.r * .3;
+    return {x: o.x + u * .96 - v * .28, y: o.y + u * .28 + v * .96, z: Math.sin(an), a: .55};
+  }
+  const an = q.ph + t * 1.1, z = Math.sin(q.th) * Math.sin(an);
+  const nx = Math.sin(q.th) * Math.cos(an), ny = Math.cos(q.th);
+  const lit = Math.max(0, -.55 * nx - .55 * ny + .62 * z);
+  return {x: o.x + o.r * nx, y: o.y + o.r * ny, z, a: z < 0 ? 0 : .08 + .75 * lit + .4 * (1 - z) ** 3};
+}
+
+function body(o, i, name, a) {
+  const rgb = i ? CYAN : PINK;
+  const g = x.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.r * 2.6);
+  g.addColorStop(0, `rgba(${rgb},${.18 * a})`); g.addColorStop(.3, `rgba(${rgb},${.3 * a})`);
+  g.addColorStop(.38, `rgba(${rgb},${.7 * a})`); g.addColorStop(.42, `rgba(${rgb},${.22 * a})`);
+  g.addColorStop(1, `rgba(${rgb},0)`);
+  x.globalAlpha = 1; x.fillStyle = g; x.fillRect(o.x - o.r * 3, o.y - o.r * 3, o.r * 6, o.r * 6);
+  // solid body: lit from the upper left, falling into shadow
+  const lx = o.x - o.r * .45, ly = o.y - o.r * .45;
+  const b = x.createRadialGradient(lx, ly, 0, lx, ly, o.r * 1.7);
+  b.addColorStop(0, i ? '#bff3ff' : '#ffd1ec'); b.addColorStop(.25, i ? '#2aa9d8' : '#d8489c');
+  b.addColorStop(.65, i ? '#0a3a62' : '#571447'); b.addColorStop(1, '#030712');
+  x.globalCompositeOperation = 'source-over'; x.globalAlpha = a; x.fillStyle = b;
+  x.beginPath(); x.arc(o.x, o.y, o.r, 0, 6.283); x.fill();
+  x.globalCompositeOperation = 'lighter';
+  x.globalAlpha = a; x.fillStyle = '#fff'; x.font = `${S * .085}px ${SCRIPT}`;
+  x.fillText(name, o.x, o.y + o.r + S * .085);
+}
+
+function particles(t, cx, cy) {
+  const tau = t - HIT;
+  if (tau < 0) {
+    const now = orbit(t), fade = ease(t);
+    now.forEach((o, i) => body(o, i, i ? HIS : HERS, fade * (1 - ease((t - HIT + .7) / .7))));
+    // faint dust trailing behind each world
+    for (let k = 1; k < 26; k++) orbit(Math.max(0, t - k * .025)).forEach((o, i) =>
+      dot(SP[i * 2], o.x + Math.sin(k * 7) * o.r * .5, o.y + Math.cos(k * 11) * o.r * .5, 1.4, .25 * (1 - k / 26) * fade));
+    for (const q of heart) {
+      const h = home(q, now[q.who], t);
+      dot(SP[q.who * 2], h.x, h.y, 1.5 + h.z * .5, h.a * fade);
+    }
+    return;
+  }
+  const end = orbit(HIT);
+  const drag = (1 - Math.exp(-3 * tau)) * (1 - .3 * ease((tau - 1) / 1.2));
+  const yaw = .7 * Math.sin((t - HIT) * .8), beat = 1 + .035 * Math.max(0, Math.sin(t * 4.5)) ** 6;
+  for (const q of heart) {
+    if (!q.b) q.b = home(q, end[q.who], HIT);
+    // burst outwards with a slow swirl, then each particle is drawn into the heart
+    const ang = Math.atan2(q.b.y - cy, q.b.x - cx) + (q.va - 3.14) * .25 + tau * .45;
+    const rad = Math.hypot(q.b.x - cx, q.b.y - cy) + q.vr * S * .42 * drag;
+    const bx = cx + Math.cos(ang) * rad, by = cy + Math.sin(ang) * rad * .8;
+    const f = ease((tau - 1.5 - q.w) / 1.4);
+    const sway = q.hx * Math.cos(yaw) + q.hz * Math.sin(yaw), depth = 1 + (q.hz * Math.cos(yaw) - q.hx * Math.sin(yaw)) * .35;
+    const px = mix(bx, cx + sway * S * .8 * beat * depth, f) + Math.sin(t * 1.7 + q.p) * 1.2;
+    const py = mix(by, cy + q.hy * S * .8 * beat * depth, f) + Math.cos(t * 1.3 + q.p) * 1.2;
+    // light from the upper left, a bright edge, and a dim far side
+    const front = q.nz * Math.cos(yaw) - q.nx * Math.sin(yaw), side = q.nx * Math.cos(yaw) + q.nz * Math.sin(yaw);
+    const lit = Math.max(0, -.5 * side - .6 * q.ny + .62 * front);
+    const shade = front < 0 ? .08 : .08 + .7 * lit * lit + .45 * (1 - front) ** 3;
+    const twinkle = .35 + .3 * Math.sin(t * 3 + q.p);
+    dot(SP[f > .5 ? q.col : q.who * 2], px, py, q.big ? 4.5 : (1.4 + f * lit) * depth, mix(twinkle, shade + twinkle * .12, f));
+  }
+  if (tau < 1.6) {
+    const w = 1 - (1 - tau / 1.6) ** 3;
+    x.globalAlpha = (1 - tau / 1.6) * .7; x.strokeStyle = '#bfe4ff'; x.lineWidth = 1 + 5 * (1 - w);
+    x.beginPath(); x.ellipse(cx, cy, S * .75 * w, S * .28 * w, -.3, 0, 6.283); x.stroke();
+  }
+  const flash = 1 - clamp(tau / .9);
+  if (flash > 0) dot(SP[1], cx, cy, S * .8 * (1.25 - flash), flash * flash);
+}
+
+function typed(text, y, size, start, t, color) {
+  const n = Math.floor((t - start) * 16);
+  if (n <= 0) return;
+  x.globalAlpha = .85; x.fillStyle = color; x.font = `${size}px ${SCRIPT}`; x.shadowColor = color; x.shadowBlur = 12;
+  x.fillText(text.slice(0, n), W / 2, y); x.shadowBlur = 0;
+}
+
+const bg2 = document.createElement('canvas'), bx2 = bg2.getContext('2d');
+function frame(now) {
+  const t = (now - t0) / 1000, cx = W / 2, cy = H * .4;
+  x.globalCompositeOperation = 'source-over'; x.globalAlpha = 1;
+  x.fillStyle = '#01040c'; x.fillRect(0, 0, W, H);
+  const bg = x.createRadialGradient(cx, cy, 0, cx, cy, S);
+  bg.addColorStop(0, '#0b2140'); bg.addColorStop(1, 'rgba(1,4,12,0)');
+  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  x.textAlign = 'center';
+
+  const state = t < 5.4 ? 'orbiting' : t < HIT ? 'colliding' : t < 9 ? 'merging' : 'together';
+  x.font = `10px ${MONO}`; x.textAlign = 'left'; x.fillStyle = '#4d6a8a';
+  ['function gravity(a, b) {', '  const pull = G * a.mass * b.mass / r ** 2;', '  if (r < a.radius + b.radius) return merge(a, b);', '}']
+    .forEach((l, i) => { x.globalAlpha = .35; x.fillText(l, 14, 24 + i * 15); });
+  x.globalAlpha = .7; x.fillText('✓ ' + state, 14, 96); x.textAlign = 'center';
+
+  x.globalCompositeOperation = 'lighter';
+  [[.2, .25, 0], [.82, .5, 2], [.4, .8, 1]].forEach(([a, b, k]) =>
+    dot(SP[k], a * W + Math.sin(t * .15 + k) * 20, b * H, S * .9, .07));
+  stars.forEach(([a, b, p], i) => {
+    const near = 1 + i % 3;
+    dot(SP[i % 9 ? 1 : 2], (a * W + t * near * 1.5) % W, b * H, .5 + near * .5, .2 + .25 * Math.sin(t * near + p));
+  });
+  const sh = (t % 5.5) / .9;
+  if (sh < 1) for (let k = 0; k < 30; k++)
+    dot(SP[2], W * (.95 - sh * .7) + k * 5, H * (.08 + sh * .2) - k * 1.45, 2, (1 - k / 30) * Math.sin(sh * 3.14));
+
+  const jolt = t > HIT ? Math.max(0, 1 - (t - HIT) / .6) * 7 : 0;
+  x.save(); x.translate(rnd(jolt, -jolt), rnd(jolt, -jolt));
+  particles(t, cx, cy);
+  x.restore();
+  bg2.width = Math.round(W / 5); bg2.height = Math.round(H / 5);
+  bx2.drawImage(c, 0, 0, bg2.width, bg2.height);
+  x.globalAlpha = .45; x.drawImage(bg2, 0, 0, W, H); x.globalAlpha = 1;
+  const ty = cy + S * .55;
+  typed('always gravitating to', ty, S * .08, 9.8, t, '#9db4cc');
+  for (const q of word) {
+    const k = ease((t - 10.6 - q.w) / 1.2);
+    if (k > 0) dot(SP[2], mix(q.sx, q.x, k), mix(q.sy, ty + S * .15 + q.y, k), 1.5, k * .7);
+  }
+  if (t > 9.8 && Math.sin(t * 6) > -.3) { x.globalAlpha = .6; x.fillStyle = '#50dcff'; x.fillRect(cx + S * .21, ty + S * .09, S * .045, S * .12); }
+  typed('i love you, ' + HERS, ty + S * .34, S * .095, 12.6, t, '#ffb3e2');
+  typed('tap to watch us again', H - 34, 22, 16, t, '#6d86a3');
+  requestAnimationFrame(frame);
+}
+
+addEventListener('resize', setup);
+c.addEventListener('click', () => { if ((performance.now() - t0) > 15000) t0 = performance.now(); });
+// wait for the font (2.5s at most), then start
+Promise.race([document.fonts.load("40px 'Great Vibes'"), new Promise(r => setTimeout(r, 2500))])
+  .catch(() => {}).then(() => { setup(); t0 = performance.now(); requestAnimationFrame(frame); });
+</script>
+</body>
+</html>
